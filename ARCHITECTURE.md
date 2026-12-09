@@ -53,7 +53,9 @@ flowchart TD
 
     LG <--> CP["AsyncPostgresSaver Checkpoints<br/>thread_id = workflow_run_id"]
     LG --> HARNESS["Agent Harness<br/>RAG Context · ToolRegistry · Validation+Repair · Budgets · LLMCall Log"]
-    HARNESS --> AI["Gemini Flash-Lite + Gemini embeddings<br/>or offline text and hash embeddings"]
+    HARNESS --> AI["Gemini 3.5 Flash-Lite and Gemini 2.5 Flash"]
+    AI -->|Temporary failure| GROQ["Groq GPT-OSS 20B when configured"]
+    HARNESS --> EMB["Gemini embeddings"]
     HARNESS --> TOOLS["Allowlisted Tools (SSRF WebFetcher, Mock Enrichment)"]
 
     LG --> PG["PostgreSQL 16 + pgvector<br/>Business Truth & Brand Brain Memory"]
@@ -73,11 +75,9 @@ flowchart TD
 | **Execution Persistence** | `langgraph-checkpoint-postgres` (`AsyncPostgresSaver` via `psycopg3` + `psycopg_pool`) | Persists graph state at super-step boundaries so worker crashes or operator reviews resume without repeating completed LLM calls. |
 | **Business Persistence** | PostgreSQL 16 + `pgvector` + SQLAlchemy 2.0 (async `asyncpg`) + Alembic | Single durable store for relational business truth + 768-dim vector memory (`knowledge_chunks`). |
 | **Background Jobs & Cron** | Redis + Arq (with `RUN_WORKER_IN_API` single-service option for Railway) | Lightweight async job queue + scheduled ticks (`publish_tick`, `reconcile_outbox`, `recover_stale_runs`, `followup_tick`, `metrics_ingest`, `weekly_insights`). |
-| **LLM & Embeddings** | Google Gen AI SDK (`google-genai`) + `MockProvider` + pluggable embeddings | Text defaults to `gemini-3.5-flash-lite` with a bounded fallback to `gemini-2.5-flash`. The harness reuses the SDK client and uses `gemini-embedding-001` for 768-dimensional vectors. Auto mode selects offline text and hash embeddings when no key is configured. |
-
-Set `GROQ_API_KEY` to enable a separate text provider when Gemini's models time out, are throttled, or return a transient server error. Groq uses `openai/gpt-oss-20b` by default. Its responses pass through the same Pydantic schemas and content checks, and the run trace records the model and provider that answered. Gemini remains the embedding provider. Configure this optional secret in the host environment of each deployment.
+| **LLM & Embeddings** | Google Gen AI SDK, Groq over HTTPS, and pluggable embeddings | Gemini handles primary text generation and 768-dimensional embeddings. Groq provides optional text failover. Auto mode selects offline text and hash embeddings when no Gemini key is configured. |
 | **Frontend** | Next.js 15 App Router + TypeScript + Tailwind CSS | Minimal, clean operator & client views with server-side API proxies so secrets never enter the browser bundle. |
-| **Deployment** | Docker Compose (local 5-service stack) + Railway (`railway.toml` + `$PORT`) | One-command evaluator startup locally; clean cloud deployment on Railway. |
+| **Deployment** | Docker Compose, Render Blueprint, and Railway service files | The assessment runs locally in Compose or on Render with a web service, PostgreSQL, and a Redis-compatible queue. |
 
 ---
 
@@ -158,11 +158,19 @@ flowchart LR
 
 ### Agent Harness (`app/ai/harness.py`)
 Every LLM call passes through `AgentHarness.invoke_structured`:
-- **Pre-call Budget Guard:** Checks both the client's `monthly_budget_usd` and the platform-wide `GLOBAL_DAILY_BUDGET_USD`. Exhaustion raises `BudgetExceededError` before calling Gemini and pauses the run as `paused_budget`.
-- **Schema Validation + Repair:** Validates raw JSON locally with Pydantic v2; on `ValidationError`, runs 1 automatic repair attempt passing the validation error back to the model.
+- **Pre-call Budget Guard** checks both the client's `monthly_budget_usd` and the platform-wide `GLOBAL_DAILY_BUDGET_USD`. Exhaustion raises `BudgetExceededError` before generation and pauses the run as `paused_budget`.
+- **Schema Validation and Repair** validates raw JSON locally with Pydantic v2. On `ValidationError`, the harness can request one repair within the remaining time budget.
 - **Independent-Session Cost Logging:** Commits every `LLMCall` (`client_id`, `run_id`, `agent_name`, `prompt_version`, `provider`, `model`, `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms`, `status`) in a separate DB session so rolled-back business transactions never erase cost records.
 - **Prompt Injection & SSRF Defense:** `WebFetcher` (`integrations/web.py`) blocks private/loopback/link-local IPs, enforces HTTP/HTTPS, caps payload size (120KB), and explicitly refuses LinkedIn scraping. All external data (websites, prospect enrichment, replies, feedback) is wrapped in `<untrusted_data source="...">` tags.
 - **PII Redaction:** Strips raw emails and phone numbers in logs and summaries.
+
+### Text provider failover
+
+The live path starts with the Gemini model chain. It defaults to `gemini-3.5-flash-lite` with `gemini-2.5-flash` as the same-provider backup. When `GROQ_API_KEY` is configured, the chain has up to 12 seconds of the default 25-second request budget. After a Gemini timeout, transport failure, rate limit, or eligible transient HTTP error, the Groq adapter uses the remaining time to request structured JSON from `openai/gpt-oss-20b` by default. Gemini authentication and request errors surface directly.
+
+The workflow uses the same schema and quality gate regardless of which provider responds. The harness persists the actual provider, model, token counts, and elapsed time. Embeddings use their own provider configuration and stay in the workspace’s existing vector space.
+
+In the isolated Render test, both Gemini SDK calls received simulated `503` errors. The production fallback implementation called Groq, validated its campaign plan, and returned in 705 ms. [Render verification code](https://github.com/1101Nandini/growth-os/blob/91b4701878ed847425b3f5ac7c6c729f03c4ce61/deploy/render-fallback-check.py)
 
 ### 3-Layer Quality Gate (`services/quality_gate.py` & `services/policy.py`)
 1. **Layer 1 (Deterministic Python — zero LLM, provider-independent):**

@@ -74,7 +74,7 @@ Every piece of content passes through three layers before it can go out:
 ### F. Closed-Loop Learning & Real-World Resilience
 
 - **Feedback actually changes the system:** When an operator hits *Regenerate with Feedback* (or edits a draft), the platform creates a versioned v2 draft with a side-by-side diff, stores strong approved edits as future writing exemplars, and—if the feedback implies a lasting rule (like *"always include emojis"* or *"never use jargon"*)—creates a **Brand Rule Proposal** for one-click approval before modifying the Brand Profile.
-- **Automatic AI Model Failover:** Both AI tiers default to `gemini-3.5-flash-lite`. The adapter can try `gemini-2.5-flash` within the request time budget and gives throttled models a temporary cooldown. The offline provider lets reviewers run the same workflows without a Gemini key.
+- **Automatic AI model failover.** Growth OS uses Gemini for live text generation. When Gemini’s model chain has a temporary failure, the optional Groq provider can continue the same workflow with GPT-OSS 20B. The generated output goes through the same validation and approval rules, and the workflow history records which model answered. Gemini also provides embeddings.
 
 ---
 
@@ -99,7 +99,7 @@ When you run competing or sensitive businesses on one platform, data leakage is 
 - **Our choice:** Every database query is scoped to a `client_id` through a shared repository layer, vector memory retrieval filters strictly by tenant, and the Client Portal uses its own separate proxy and signed session token—it never even has access to the agency operator key.
 
 ### 5. Be honest about what's live vs. what's simulated
-The assessment runs the full workflow through FastAPI, the Redis worker, and PostgreSQL. With a Gemini key, it generates campaign plans, drafts, revisions, and reply classifications from the submitted brief. The README includes a reproducible live verification command.
+The assessment runs the full workflow through FastAPI, the Redis worker, and PostgreSQL. With a Gemini key, it generates campaign plans, drafts, revisions, and reply classifications from the submitted brief. Groq provides a second text provider when configured. In a separate Render test, live Groq produced a valid campaign plan after both Gemini models returned simulated `503` errors. The README documents the live walkthrough and fallback setup.
 
 At the same time, external delivery channels—actually posting to LinkedIn, sending live cold emails via SendGrid/Instantly, calling paid lead databases like Apollo/Clay, and pulling live social analytics—are currently behind cleanly separated **mock adapters** (clearly labeled as simulated). That was deliberate:
 - It keeps the platform safe to demo without accidentally spamming real prospects or posting to real LinkedIn profiles.

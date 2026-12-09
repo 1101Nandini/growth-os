@@ -8,15 +8,16 @@ Built for the BOT.ai AI Engineer assessment with Next.js, FastAPI, PostgreSQL + 
 
 ## Run the assessment demo
 
-Copy `.env.example` to `.env` in the project root. Fill in these three values before starting Docker Compose.
+Copy `.env.example` to `.env` in the project root. Fill in the required values before starting Docker Compose.
 
 | Environment variable | Value to set |
 | --- | --- |
 | `GEMINI_API_KEY` | A Gemini API key from the reviewer's Google AI Studio project, with quota for generation and embeddings. |
 | `OPERATOR_API_KEY` | A random value generated locally. Use it as the `X-Operator-Key` request header in Swagger or Postman. The Next.js console gets it from Compose. |
 | `MAGIC_LINK_SECRET` | A separate random value generated locally. Keep it stable across restarts so signed digest links and portal preview sessions stay valid. |
+| `GROQ_API_KEY` | Optional. Enables Groq as a fallback for temporary Gemini text generation failures. |
 
-Run `python -c "import secrets; print(secrets.token_urlsafe(32))"` twice to generate the last two values. The provider and model settings are prefilled for live Gemini.
+Run `python -c "import secrets; print(secrets.token_urlsafe(32))"` twice to generate the operator key and signing secret. The template selects live Gemini by default.
 
 ```sh
 docker compose up --build --wait -d
@@ -44,7 +45,7 @@ python scripts/demo_e2e.py --provider gemini --all-api
 
 Use the script on a disposable verification stack. Each run supplies a fresh brief and checks onboarding, weekly dispatch, draft generation and revision, approval, simulated delivery, replies, reporting, and the founder portal. The `--all-api` option checks the OpenAPI operations, including expected validation responses and the disabled slug-login routes. Pass `--provider mock` for the offline path, and `--base-url` or `--frontend-url` if you use different ports. Set `OPERATOR_API_KEY` in the shell running the script to the same value you set in `.env`.
 
-The live walkthrough passed twice with Gemini 3.5 Flash-Lite and exercised all 54 versioned API operations. On local Docker, onboarding took 5.7–5.8 seconds, draft model calls took 2.0–2.3 seconds each, and the three queued tracks reached review or completion within 7.7–12.3 seconds of polling. The second run had a 5.9 ms median API read across 109 API requests. The regression suite passed 18 tests and the offline golden suite passed 11 cases.
+The live walkthrough passed twice with Gemini 3.5 Flash-Lite and exercised all 54 versioned API operations. On local Docker, onboarding took 5.7–5.8 seconds, draft model calls took 2.0–2.3 seconds each, and the three queued tracks reached review or completion within 7.7–12.3 seconds of polling. The second run had a 5.9 ms median API read across 109 API requests. After adding Groq fallback, all 20 backend regression tests passed. The offline golden suite passed 11 cases.
 
 ## Architecture
 
@@ -59,7 +60,7 @@ flowchart LR
     Queue --> Worker[Arq worker and scheduler]
     Worker --> Graph[LangGraph workflows]
     Graph --> DB
-    Graph --> AI[Typed Gemini or mock provider]
+    Graph --> AI["Gemini text with optional Groq fallback"]
     Graph --> Review{Policy gate}
     Review -->|Needs approval| Console
     Review -->|Approved| Outbox[PostgreSQL outbox]
@@ -89,9 +90,15 @@ For an existing local `.env`, use `127.0.0.1` in any database, checkpointer, and
 
 From `frontend/`, run `npm ci` and `npm run build` to verify the production frontend build.
 
-### Gemini configuration
+### Live AI and Groq fallback
 
-Set `GROWTH_AI_PROVIDER=gemini` to require live text generation. `GEMINI_MODEL` and `GEMINI_FAST_MODEL` default to `gemini-3.5-flash-lite`. Gemini requests reuse the SDK client and bound total request time across configured fallbacks. Set `GROWTH_EMBEDDING_PROVIDER=hash` if you need local embeddings with live text generation. Keep the embedding provider consistent with the vectors already stored in a workspace.
+Set `GROWTH_AI_PROVIDER=gemini` for live text generation. The default text models are Gemini 3.5 Flash-Lite and Gemini 2.5 Flash as its backup. With `GROQ_API_KEY` set, Growth OS can switch to Groq when the Gemini chain times out, is rate-limited, or returns a temporary server error. `GROQ_MODEL` defaults to `openai/gpt-oss-20b` in Docker Compose.
+
+For the hosted demo, set `GROQ_API_KEY` in the Render web service’s **Environment** and redeploy. The local `.env` only configures local runs. On either deployment, check `text_fallback_provider` through the health endpoint (`/api/v1/health` locally, `/ready` on Render). Workflow traces report which provider and model answered.
+
+Groq text output goes through the same schema validation and approval checks. Gemini continues to provide embeddings. If every configured text provider fails, use **Resume from Checkpoint** on the failed workflow after the provider recovers. Keep the embedding provider consistent with vectors already stored in the workspace.
+
+An isolated Render service simulated HTTP `503` responses from both Gemini models and received a schema-valid campaign plan from live Groq in **705 ms**. The verification ran separately from the assessment service. [Render verification code](https://github.com/1101Nandini/growth-os/blob/91b4701878ed847425b3f5ac7c6c729f03c4ce61/deploy/render-fallback-check.py)
 
 ## Launch scope
 
