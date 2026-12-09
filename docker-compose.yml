@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: growth
+      POSTGRES_PASSWORD: growth
+      POSTGRES_DB: growth_os
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U growth -d growth_os"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://growth:growth@postgres:5432/growth_os
+      REDIS_URL: redis://redis:6379/0
+      AI_PROVIDER: ${GROWTH_AI_PROVIDER:-auto}
+      EMBEDDING_PROVIDER: ${GROWTH_EMBEDDING_PROVIDER:-auto}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_FAST_MODEL: ${GEMINI_FAST_MODEL:-gemini-3.5-flash-lite}
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:-replace-this-before-demo}
+      MAGIC_LINK_SECRET: ${MAGIC_LINK_SECRET:-replace-magic-link-secret-before-demo}
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/api/v1/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  worker:
+    build: ./backend
+    command: ["arq", "app.workers.arq_worker.WorkerSettings"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://growth:growth@postgres:5432/growth_os
+      REDIS_URL: redis://redis:6379/0
+      AI_PROVIDER: ${GROWTH_AI_PROVIDER:-auto}
+      EMBEDDING_PROVIDER: ${GROWTH_EMBEDDING_PROVIDER:-auto}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_FAST_MODEL: ${GEMINI_FAST_MODEL:-gemini-3.5-flash-lite}
+      MAGIC_LINK_SECRET: ${MAGIC_LINK_SECRET:-replace-magic-link-secret-before-demo}
+    depends_on:
+      api: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  frontend:
+    build: ./frontend
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:-replace-this-before-demo}
+      ENABLE_DEMO_OPERATOR: "true"
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  postgres_data:

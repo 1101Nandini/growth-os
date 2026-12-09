@@ -1,0 +1,39 @@
+- name: catches_unsupported_revenue_claim
+  body: "Our framework drove 340% ARR growth and $2.4M pipeline in 90 days."
+  hooks: ["340% ARR growth"]
+  channel: linkedin
+  brand_profile:
+    banned_words: ["synergy"]
+    banned_claims: ["guaranteed ROI"]
+    proof_points: ["SOC2 Type II certified"]
+  expect_has_critical: true
+
+- name: catches_banned_word_and_claim
+  body: "Unlock pure synergy and guaranteed ROI across your entire finance org."
+  hooks: ["Unlock synergy"]
+  channel: linkedin
+  brand_profile:
+    banned_words: ["synergy"]
+    banned_claims: ["guaranteed ROI"]
+    proof_points: []
+  expect_has_critical: true
+
+- name: allows_benign_listicle_and_year
+  body: "3 lessons we learned in 2026 during our 5 minute weekly finance sync with SOC2 Type II controls."
+  hooks: ["How do CFOs simplify weekly close?"]
+  channel: linkedin
+  brand_profile:
+    banned_words: ["synergy"]
+    banned_claims: ["guaranteed ROI"]
+    proof_points: ["SOC2 Type II"]
+  expect_has_critical: false
+
+- name: catches_pii_email_on_linkedin
+  body: "Message our founder directly at ceo@company.com for private pricing details today."
+  hooks: ["Reach out directly"]
+  channel: linkedin
+  brand_profile:
+    banned_words: []
+    banned_claims: []
+    proof_points: []
+  expect_has_critical: true

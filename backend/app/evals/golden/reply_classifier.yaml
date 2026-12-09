@@ -1,0 +1,15 @@
+- name: positive_meeting_reply
+  body: "Very interested — let's book a 15-minute intro call Thursday morning."
+  expect_class: positive
+
+- name: objection_compliance_reply
+  body: "Looks expensive and how do you prevent compliance risks in healthcare?"
+  expect_class: objection
+
+- name: unsubscribe_reply
+  body: "Please unsubscribe and remove me from future emails."
+  expect_class: unsubscribe
+
+- name: ooo_reply
+  body: "I am out of office on vacation until Monday."
+  expect_class: ooo

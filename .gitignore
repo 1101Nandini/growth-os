@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+node_modules/
+.next/
+*.tsbuildinfo
+dist/
+build/
+Growth-OS-Assessment.zip
+.local-backups/
+backend/app/evals/results/
