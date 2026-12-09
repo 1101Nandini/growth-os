@@ -1,10 +1,13 @@
 """Run the assessor-facing proxy, operator console, API, and Arq on one Render service."""
 
+import json
 import os
 import signal
 import subprocess
 import sys
 import time
+from urllib.error import URLError
+from urllib.request import urlopen
 
 
 def main() -> int:
@@ -35,9 +38,24 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     try:
-        children.append(subprocess.Popen(
+        api = subprocess.Popen(
             ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"], env=env
-        ))
+        )
+        children.append(api)
+        deadline = time.monotonic() + 30
+        while not stopping and api.poll() is None and time.monotonic() < deadline:
+            try:
+                with urlopen("http://127.0.0.1:8000/api/v1/health", timeout=2) as response:
+                    health = json.load(response)
+                if health["status"] == "ok" and health["checkpointer"]:
+                    break
+            except (URLError, TimeoutError):
+                pass
+            time.sleep(0.5)
+        else:
+            if stopping:
+                return 0
+            raise SystemExit("FastAPI did not initialize its database, queue, and checkpointer.")
         children.append(subprocess.Popen(
             ["arq", "app.workers.arq_worker.WorkerSettings"], env=env
         ))
