@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+.local-backups
+Growth-OS-Assessment.zip
+**/.venv
+**/.next
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/*.tsbuildinfo
+backend/app/evals/results
