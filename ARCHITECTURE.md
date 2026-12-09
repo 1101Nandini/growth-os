@@ -74,6 +74,8 @@ flowchart TD
 | **Business Persistence** | PostgreSQL 16 + `pgvector` + SQLAlchemy 2.0 (async `asyncpg`) + Alembic | Single durable store for relational business truth + 768-dim vector memory (`knowledge_chunks`). |
 | **Background Jobs & Cron** | Redis + Arq (with `RUN_WORKER_IN_API` single-service option for Railway) | Lightweight async job queue + scheduled ticks (`publish_tick`, `reconcile_outbox`, `recover_stale_runs`, `followup_tick`, `metrics_ingest`, `weekly_insights`). |
 | **LLM & Embeddings** | Google Gen AI SDK (`google-genai`) + `MockProvider` + pluggable embeddings | Text defaults to `gemini-3.5-flash-lite` with a bounded fallback to `gemini-2.5-flash`. The harness reuses the SDK client and uses `gemini-embedding-001` for 768-dimensional vectors. Auto mode selects offline text and hash embeddings when no key is configured. |
+
+Set `GROQ_API_KEY` to enable a separate text provider when Gemini's models time out, are throttled, or return a transient server error. Groq uses `openai/gpt-oss-20b` by default. Its responses pass through the same Pydantic schemas and content checks, and the run trace records the model and provider that answered. Gemini remains the embedding provider. Configure this optional secret in the host environment of each deployment.
 | **Frontend** | Next.js 15 App Router + TypeScript + Tailwind CSS | Minimal, clean operator & client views with server-side API proxies so secrets never enter the browser bundle. |
 | **Deployment** | Docker Compose (local 5-service stack) + Railway (`railway.toml` + `$PORT`) | One-command evaluator startup locally; clean cloud deployment on Railway. |
 

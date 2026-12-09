@@ -2,6 +2,7 @@ from decimal import Decimal
 
 # USD per 1M tokens (approximate public rates + realistic synthetic mock rate)
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "openai/gpt-oss-20b": (0.17, 0.36),
     "gemini-3.8-flash": (0.15, 0.60),
     "gemini-3.5-flash": (0.15, 0.60),
     "gemini-3.5-flash-lite": (0.075, 0.30),

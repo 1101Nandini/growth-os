@@ -9,7 +9,8 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.embeddings import get_embedding_provider
-from app.ai.gemini import GeminiProvider
+from app.ai.gemini import GeminiProvider, GeminiWithFallback
+from app.ai.groq import GroqProvider
 from app.ai.mock import MockProvider
 from app.ai.pricing import estimate_cost_usd
 from app.ai.provider import AIProvider
@@ -37,8 +38,11 @@ def get_ai_provider(mode: str | None = None) -> AIProvider:
 
 
 @lru_cache(maxsize=1)
-def _gemini_provider() -> GeminiProvider:
-    return GeminiProvider()
+def _gemini_provider() -> AIProvider:
+    gemini = GeminiProvider()
+    if key := (settings.groq_api_key or "").strip():
+        return GeminiWithFallback(gemini, GroqProvider(key, settings.groq_model))
+    return gemini
 
 
 def redact_pii(text: str) -> str:

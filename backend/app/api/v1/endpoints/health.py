@@ -35,6 +35,7 @@ async def health() -> dict:
         "redis": redis_ok,
         "checkpointer": cp_ok,
         "ai_provider": settings.effective_ai_provider,
+        "text_fallback_provider": "groq" if settings.effective_ai_provider == "gemini" and (settings.groq_api_key or "").strip() else None,
         "embedding_provider": settings.effective_embedding_provider,
         "integrations_mode": settings.integrations_mode,
     }

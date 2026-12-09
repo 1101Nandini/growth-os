@@ -1,11 +1,12 @@
 import asyncio
 import time
 from typing import TypeVar
+import httpx
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel
-from app.ai.provider import LLMResponse
+from app.ai.provider import AIProvider, LLMResponse
 from app.config import settings
 from app.core.logging import get_logger
 
@@ -113,12 +114,12 @@ class GeminiProvider:
                     provider=self.provider_name,
                     latency_ms=latency_ms,
                 )
-            except (genai_errors.APIError, TimeoutError, ValueError) as exc:
+            except (genai_errors.APIError, httpx.TransportError, TimeoutError, ValueError) as exc:
                 last_exc = exc
                 status_code = getattr(exc, "code", None)
                 if status_code in {400, 401, 403}:
                     raise
-                if isinstance(exc, TimeoutError) or status_code in {404, 429, 500, 503}:
+                if isinstance(exc, (TimeoutError, httpx.TransportError)) or status_code in {404, 408, 429, 500, 502, 503, 504}:
                     _MODEL_COOLDOWN_UNTIL[candidate] = time.monotonic() + 300.0
                 if has_next:
                     logger.warning(
@@ -132,3 +133,43 @@ class GeminiProvider:
                     continue
                 raise
         raise last_exc or RuntimeError("All Gemini fallback models failed")
+
+
+class GeminiWithFallback:
+    provider_name = "gemini"
+
+    def __init__(self, primary: AIProvider, fallback: AIProvider):
+        self.primary = primary
+        self.fallback = fallback
+
+    async def generate_structured(
+        self,
+        *,
+        prompt: str,
+        schema: type[T],
+        system_instruction: str | None = None,
+        model: str | None = None,
+        timeout_s: float = 45.0,
+    ) -> LLMResponse:
+        started = time.perf_counter()
+        request = {"prompt": prompt, "schema": schema, "system_instruction": system_instruction}
+        try:
+            return await self.primary.generate_structured(
+                **request, model=model, timeout_s=min(12.0, timeout_s / 2)
+            )
+        except (genai_errors.APIError, httpx.TransportError, TimeoutError) as exc:
+            status = getattr(exc, "code", None)
+            if status is not None and status not in {408, 429, 500, 502, 503, 504}:
+                raise
+            remaining = timeout_s - (time.perf_counter() - started)
+            if remaining <= 0:
+                raise
+            logger.warning(
+                "text_provider_fallback",
+                primary=self.primary.provider_name,
+                fallback=self.fallback.provider_name,
+                reason=status or type(exc).__name__,
+            )
+            result = await self.fallback.generate_structured(**request, timeout_s=remaining)
+            result.latency_ms = int((time.perf_counter() - started) * 1000)
+            return result

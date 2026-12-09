@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_fast_model: str = "gemini-3.5-flash-lite"
+    groq_api_key: str | None = None
+    groq_model: str = "openai/gpt-oss-20b"
     gemini_fallback_models: list[str] = Field(
         default_factory=lambda: [
             "gemini-3.5-flash-lite",
