@@ -1,3 +1,4 @@
+import json
 import re
 import time
 from typing import TypeVar
@@ -5,7 +6,7 @@ from pydantic import BaseModel
 from app.ai.provider import LLMResponse
 from app.schemas.brand import BrandProfileDraft, ProfileAudit
 from app.schemas.campaign import CampaignPlan, ContentSlot, KPIItem
-from app.schemas.content import DraftOutput, QualityEvaluation
+from app.schemas.content import DraftOutput, GroundedQualityEvaluation, StatementAudit
 from app.schemas.feedback import InsightCandidate, InsightSet, ParsedFeedback
 from app.schemas.lead import FitSignals, LeadCandidate, LeadResearchResult, OutreachSequence, ReplyClassification
 
@@ -157,13 +158,13 @@ class MockProvider:
             feedback = (_extract_between(prompt, "MANDATORY FEEDBACK TO ADDRESS:", "\n") or "").lower()
             intent = feedback or lower
             educational = "educational" in intent or "too promotional" in intent
-            no_emojis = bool(re.search(r"\b(?:no|avoid|remove|without|strip)\b[^.!?\n]{0,40}\bemoji(?:e?s)?\b", intent))
+            no_emojis = bool(re.search(r"\b(?:no|never|avoid|remove|without|strip)\b[^.!?\n]{0,40}\bemoji(?:e?s)?\b", intent))
             more_emojis = bool(re.search(r"\b(?:add|use|include|more)\b[^.!?\n]{0,24}\bemoji(?:e?s)?\b", feedback)) and not no_emojis
             shorter = bool(re.search(r"\b(?:shorter|concise|tighten|brief)\b", feedback))
             emoji = "" if no_emojis else " ✨"
             if educational:
                 body = (
-                    "Three practical checks we run before any founder post goes live:\n\n"
+                    "Three practical checks to run before any founder post goes live:\n\n"
                     "1. Ground every metric in a verified case note rather than broad industry averages.\n"
                     "2. Remove generic superlatives so the reader hears a real operator, not a brochure.\n"
                     "3. Tie the takeaway to one specific decision your buyer faces this week.\n\n"
@@ -200,13 +201,12 @@ class MockProvider:
                 )
                 hooks = ["A practical weekly workflow for shipping grounded content", "From audience research to an approved article"]
             elif "service mode: founder personal brand voice" in lower and not educational:
-                title = "What I Changed About Our Content Process"
-                hooks = ["I used to start every founder post with a blank page.", "I stopped trying to write from memory."]
+                title = "How I'd Build a Founder Content Process"
+                hooks = ["What would I do instead of starting with a blank page?", "A founder post can start with one question."]
                 body = (
-                    "I used to start every post by trying to remember what buyers had asked me that week.\n\n"
-                    "The change that helped was simple. I started keeping a short list of real questions and the notes I used to answer them.\n\n"
-                    "Now I pick one decision a reader is facing, share what I tried, and leave them with something they can use. "
-                    "That habit gives me a clearer starting point every week."
+                    "My advice for a founder staring at a blank page is to start with a buyer question.\n\n"
+                    "Keep a short list of questions and notes from the conversations.\n\n"
+                    "When it's time to write, pick one decision your reader faces and share a useful next step."
                 )
             if feedback and not educational and not more_emojis and not no_emojis:
                 body = (
@@ -231,7 +231,8 @@ class MockProvider:
                 ).model_dump()
             )
 
-        if name == "QualityEvaluation":
+        if name == "GroundedQualityEvaluation":
+            statements = json.loads(_extract_between(prompt, "DRAFT STATEMENTS:", "\n") or "{}")
             issues: list[str] = []
             score = 89
             factuality = 92
@@ -250,7 +251,7 @@ class MockProvider:
                 rec = "revise"
                 feedback_ok = False
             return schema.model_validate(
-                QualityEvaluation(
+                GroundedQualityEvaluation(
                     score=score,
                     factuality=factuality,
                     voice_match=88,
@@ -260,6 +261,10 @@ class MockProvider:
                     feedback_addressed=feedback_ok,
                     issues=issues,
                     recommendation=rec,  # type: ignore[arg-type]
+                    statement_audits=[
+                        StatementAudit(statement_id=int(i), assessment="general", source_id=None, quote=None)
+                        for i in statements
+                    ],
                 ).model_dump()
             )
 

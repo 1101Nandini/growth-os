@@ -15,7 +15,6 @@ from app.models.campaign import Campaign
 from app.models.client import Client
 from app.services.policy import decide_policy
 from app.services.publishing import enqueue_outbox
-from app.services.quality_gate import run_deterministic_checks
 from app.workflows.step_tracker import traced_node
 
 
@@ -190,29 +189,16 @@ def build_content_graph(*, checkpointer: Any = None, harness: AgentHarness | Non
         run_id = uuid.UUID(state["workflow_run_id"])
         channel = state.get("channel", "linkedin")
         draft = state["draft"]
-        brand_profile = state.get("brand_profile", {})
-        kb_chunks = state.get("retrieved_knowledge", [])
-        kb_texts = [c.get("content", "") for c in kb_chunks]
-
-        # Layer 1: Deterministic safety & grounding checks
-        det = run_deterministic_checks(
-            body=draft["body"],
-            hooks=draft.get("hook_variants"),
-            channel=channel,
-            brand_profile=brand_profile,
-            kb_texts=kb_texts,
-        )
-
-        # Layer 2: LLM Judge
         async with SessionLocal() as db:
-            llm_eval = await evaluator.evaluate(
+            det, llm_eval = await evaluator.evaluate(
                 db=db,
                 client_id=client_id,
                 run_id=run_id,
                 draft=draft,
                 channel=channel,
-                brand_profile=brand_profile,
-                kb_chunks=kb_chunks,
+                brand_profile=state.get("brand_profile", {}),
+                kb_chunks=state.get("retrieved_knowledge", []),
+                source_brief=state.get("source_brief"),
                 feedback_instruction=state.get("human_feedback"),
             )
             client = await db.get(Client, client_id)

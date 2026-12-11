@@ -72,7 +72,7 @@ def build_onboarding_graph(*, checkpointer: Any = None, harness: AgentHarness | 
                 or 0
             )
             await db.execute(update(BrandProfile).where(BrandProfile.client_id == client_id).values(is_active=False))
-            merged_proofs = list(dict.fromkeys([*(state.get("proof_points") or []), *draft.proof_points]))
+            supplied_proofs = list(dict.fromkeys(state.get("proof_points") or []))
             merged_banned = list(dict.fromkeys([*(state.get("banned_words") or []), *draft.banned_words]))
             profile = BrandProfile(
                 client_id=client_id,
@@ -88,7 +88,7 @@ def build_onboarding_graph(*, checkpointer: Any = None, harness: AgentHarness | 
                 },
                 offer=draft.offer,
                 positioning=draft.positioning,
-                proof_points=merged_proofs,
+                proof_points=supplied_proofs,
                 content_pillars=draft.content_pillars,
                 is_active=True,
                 change_reason="Initial onboarding extraction",
@@ -140,7 +140,6 @@ def build_onboarding_graph(*, checkpointer: Any = None, harness: AgentHarness | 
                 state.get("call_transcript", ""),
                 state.get("services_offered", ""),
                 " ".join(state.get("proof_points") or []),
-                " ".join((state.get("brand_draft") or {}).get("proof_points", [])),
             ]
             if part
         )

@@ -53,7 +53,7 @@ Instead of throwing everything at one giant "do-it-all" prompt—or letting 15 c
 5. **Lead Intelligence Agent:** Uses an allowlisted set of research tools to find and enrich prospects matching the client's ICP, extracting structured fit signals (role match, industry, company size, buying trigger, pain alignment).
 6. **Outreach Agent:** Writes personalized first-touch emails and follow-ups tied to each prospect's real trigger—and cross-references the client's recent published thought leadership so outreach feels cohesive, not spammy.
 7. **Feedback & Insights Agent:** Handles the "learning loop":
-   - Turns plain-English human feedback (like *"too formal, add emojis"* or *"stop mentioning pricing in cold emails"*) into targeted actions—either rewriting just this draft, adjusting the campaign, or proposing a permanent Brand Rule update.
+   - Applies feedback at the scope selected by the reviewer. Draft notes revise the current draft, campaign feedback adjusts the selected campaign, and general brand feedback can propose a standing rule.
    - Classifies inbound prospect replies (`positive`, `objection`, `not_now`, `unsubscribe`, `ooo`), automatically promoting hot leads, queuing follow-up drafts for objections, and feeding recurring objections back into future content ideas.
    - Translates real SQL-computed campaign numbers into plain-English weekly executive insights (without ever letting the AI invent metrics).
 
@@ -67,13 +67,13 @@ The 7 agents do **not** randomly talk to each other. They run inside **5 structu
 ### E. The 3-Layer Quality & Safety Gate
 
 Every piece of content passes through three layers before it can go out:
-1. **Layer 1 — Deterministic Code Checks (Zero AI guesswork):** Instantly catches hard violations like banned words, wrong length, missing structure, or unsupported numbers/percentages that don't appear in the client's verified proof points (for example, catching a made-up `"340%"` claim).
-2. **Layer 2 — AI Editor Review:** The Quality Evaluator agent scores voice fit, factuality, and risk level.
+1. **Layer 1 — Deterministic Code Checks:** Flags banned words, channel-length violations and unsupported metrics. A claim of `20%` requires a source with the same value and unit. A founding year of `2019` cannot validate it.
+2. **Layer 2 — AI Editor Review:** The Quality Evaluator audits concrete claims about events and results against source evidence. The backend verifies that the audit covers the draft and that cited quotes exist. A failed factuality check blocks automatic publishing.
 3. **Layer 3 — Client Approval Policy:** Each client can be set to **Full Review** (every draft pauses for operator sign-off—great for newly onboarded founders), **Review by Exception** (high-scoring safe drafts auto-approve while risky or low-scoring ones pause for review), or **Auto**. Crucially, **critical safety failures can never auto-publish**, regardless of the client's setting.
 
 ### F. Closed-Loop Learning & Real-World Resilience
 
-- **Feedback actually changes the system:** When an operator hits *Regenerate with Feedback* (or edits a draft), the platform creates a versioned v2 draft with a side-by-side diff, stores strong approved edits as future writing exemplars, and—if the feedback implies a lasting rule (like *"always include emojis"* or *"never use jargon"*)—creates a **Brand Rule Proposal** for one-click approval before modifying the Brand Profile.
+- **Feedback and revision:** *Regenerate with Feedback* opens an empty field and saves a new draft version when the copy changes. Approved edits can guide future writing. Standing rules are submitted through general brand feedback and require operator approval before taking effect.
 - **Automatic AI model failover.** Growth OS uses Gemini for live text generation. When Gemini’s model chain has a temporary failure, the optional Groq provider can continue the same workflow with GPT-OSS 20B. The generated output goes through the same validation and approval rules, and the workflow history records which model answered. Gemini also provides embeddings.
 
 ---

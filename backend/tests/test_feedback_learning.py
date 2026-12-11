@@ -40,15 +40,20 @@ async def test_feedback_regeneration_brand_proposal_and_edit_learning(api_client
     assert run_resp.status_code == 200
     asset_id = run_resp.json()["state_summary"]["asset_id"]
 
-    # 2. Mixed feedback: regenerates post AND creates a pending BrandRuleProposal (does NOT silently mutate BrandProfile!)
+    # Standing-rule language submitted for a draft stays scoped to that draft.
+    regen_path = f"/api/v1/assets/{asset_id}/regenerate"
+    blank = await api_client.post(regen_path, headers=OP_HEADERS, json={"feedback": "   "})
+    assert blank.status_code == 422
     regen_resp = await api_client.post(
-        f"/api/v1/assets/{asset_id}/regenerate",
+        regen_path,
         headers=OP_HEADERS,
-        json={"feedback": "Too promotional. Make it more educational and avoid emojis."},
+        json={"feedback": "Too promotional. Make it more educational. Never use emojis in this campaign."},
     )
     assert regen_resp.status_code == 200
     regen_data = regen_resp.json()
-    assert regen_data["brand_rule_proposal_id"] is not None
+    assert regen_data["brand_rule_proposal_id"] is None
+    proposals = await api_client.get(f"/api/v1/clients/{cid}/brand-proposals", headers=OP_HEADERS)
+    assert proposals.json() == []
 
     vers_resp = await api_client.get(f"/api/v1/assets/{asset_id}/versions", headers=OP_HEADERS)
     vers = vers_resp.json()
@@ -58,12 +63,19 @@ async def test_feedback_regeneration_brand_proposal_and_edit_learning(api_client
     assert v2["feedback_id"] == regen_data["feedback_id"]
     assert "🚀" not in v2["body"] and "✨" not in v2["body"]
 
-    # BrandProfile should still be v1 until operator confirms proposal
+    brand_request = await api_client.post(
+        f"/api/v1/clients/{cid}/feedback", headers=OP_HEADERS,
+        json={"raw_text": "Never use emojis in client posts."},
+    )
+    assert brand_request.status_code == 201, brand_request.text
+    prop_id = brand_request.json()["state_summary"]["proposal_id"]
+    assert prop_id
+
+    # BrandProfile stays at v1 until the operator confirms the explicit proposal.
     bp_before = (await api_client.get(f"/api/v1/clients/{cid}/brand-profile", headers=OP_HEADERS)).json()
     assert len(bp_before) == 1
 
     # Confirm proposal -> creates BrandProfile v2
-    prop_id = regen_data["brand_rule_proposal_id"]
     confirm_resp = await api_client.post(
         f"/api/v1/clients/{cid}/brand-proposals/{prop_id}/confirm",
         headers=OP_HEADERS,

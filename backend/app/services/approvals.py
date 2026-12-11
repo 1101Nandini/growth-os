@@ -124,34 +124,58 @@ async def edit_and_approve_asset(
     wf_service: WorkflowService | None = None,
 ) -> Asset:
     asset, prev_ver = await _load_asset_and_version(db, client_id, asset_id)
+    run = await db.get(WorkflowRun, asset.workflow_run_id) if asset.workflow_run_id else None
+    source_brief = (run.input_payload or {}).get("source_brief") if run else None
+    hook = selected_hook or prev_ver.selected_hook
+    cta = call_to_action if call_to_action is not None else prev_ver.call_to_action
 
-    profile = (
-        await db.execute(
-            select(BrandProfile)
-            .where(BrandProfile.client_id == client_id, BrandProfile.is_active.is_(True))
-            .order_by(BrandProfile.version.desc())
-            .limit(1)
+    quality = prev_ver.quality_scores or {}
+    if asset.service in {"content", "personal_brand"}:
+        harness = AgentHarness()
+        ctx = await harness.build_context(db, client_id, asset.title)
+        det, evaluated = await QualityEvaluatorAgent(harness).evaluate(
+            db=db,
+            client_id=client_id,
+            run_id=run.id if run else None,
+            draft={
+                "title": asset.title,
+                "body": edited_body,
+                "hook_variants": [hook] if hook else [],
+                "call_to_action": cta,
+                "hashtags": prev_ver.hashtags,
+            },
+            channel=asset.channel,
+            brand_profile=ctx["brand_profile"],
+            kb_chunks=ctx["retrieved_knowledge"],
+            source_brief=source_brief,
         )
-    ).scalar_one_or_none()
-    bp_dict = (
-        {
-            "banned_words": profile.banned_words,
-            "banned_claims": profile.banned_claims,
-            "proof_points": profile.proof_points,
-        }
-        if profile
-        else {}
-    )
-    det = run_deterministic_checks(
-        body=edited_body,
-        hooks=[selected_hook] if selected_hook else prev_ver.hook_variants,
-        channel=asset.channel,
-        brand_profile=bp_dict,
-    )
-    if det.has_critical and not (override_reason and override_reason.strip()):
+        quality = evaluated.model_dump()
+    else:
+        profile = (
+            await db.execute(
+                select(BrandProfile)
+                .where(BrandProfile.client_id == client_id, BrandProfile.is_active.is_(True))
+                .order_by(BrandProfile.version.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        det = run_deterministic_checks(
+            body=edited_body,
+            hooks=[hook] if hook else [],
+            channel=asset.channel,
+            brand_profile={
+                "banned_words": profile.banned_words,
+                "banned_claims": profile.banned_claims,
+                "proof_points": profile.proof_points,
+            } if profile else {},
+            extra_texts=[cta] if cta else [],
+        )
+    has_critical = det.has_critical or quality.get("risk_level") == "critical"
+    issues = [i.message for i in det.issues] + quality.get("issues", [])
+    if has_critical and not (override_reason and override_reason.strip()):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Edited draft failed critical safety check: {[i.message for i in det.issues]}",
+            detail=f"Edited draft failed critical safety check: {issues}",
         )
 
     max_v = int(
@@ -162,18 +186,18 @@ async def edit_and_approve_asset(
         client_id=client_id,
         asset_id=asset.id,
         version=max_v + 1,
-        hook_variants=prev_ver.hook_variants,
-        selected_hook=selected_hook or prev_ver.selected_hook,
+        hook_variants=[hook] if hook else [],
+        selected_hook=hook,
         body=edited_body,
-        call_to_action=call_to_action if call_to_action is not None else prev_ver.call_to_action,
+        call_to_action=cta,
         hashtags=prev_ver.hashtags,
         parent_version_id=prev_ver.id,
         created_by="operator",
         prompt_version=prev_ver.prompt_version,
         deterministic_checks=det.model_dump(),
-        quality_scores=prev_ver.quality_scores,
-        gate_decision="auto_approve" if not det.has_critical else "human_review",
-        gate_reasons=[i.message for i in det.issues],
+        quality_scores=quality,
+        gate_decision="human_review" if has_critical else "auto_approve",
+        gate_reasons=issues,
     )
     db.add(new_ver)
     await db.flush()
@@ -204,7 +228,6 @@ async def edit_and_approve_asset(
     await db.commit()
 
     svc = wf_service or WorkflowService()
-    run = await db.get(WorkflowRun, asset.workflow_run_id) if asset.workflow_run_id else None
     if run is not None and run.status == "waiting_approval":
         await svc.resume_run(
             run_id=run.id,
@@ -273,6 +296,9 @@ async def regenerate_asset(
     wf_service: WorkflowService | None = None,
     harness: AgentHarness | None = None,
 ) -> dict:
+    feedback_text = feedback_text.strip()
+    if not feedback_text:
+        raise HTTPException(status_code=422, detail="Enter feedback for this draft.")
     asset, prev_ver = await _load_asset_and_version(db, client_id, asset_id)
     unchanged_message = "No visible changes were generated. Add more specific feedback or edit the draft directly."
     if asset.regen_count >= settings.max_regenerations_per_asset:
@@ -295,7 +321,7 @@ async def regenerate_asset(
     await db.refresh(fb)
 
     svc = wf_service or WorkflowService(harness=harness)
-    # Run the feedback graph first so mixed feedback (e.g. "avoid emojis") creates a BrandRuleProposal
+    # Record the draft-scoped feedback before generating its revision.
     fb_run = await svc.start_run(
         db=db,
         client_id=client_id,
@@ -312,16 +338,12 @@ async def regenerate_asset(
     )
     if fb_run.status != "completed":
         raise HTTPException(status_code=409, detail=fb_run.error or "Feedback could not be processed")
-    await db.refresh(fb)
-    parsed_instr = (fb.parsed or {}).get("asset_instruction") or ""
-    instruction = f"{parsed_instr} (Original feedback: {feedback_text})".strip() if parsed_instr else feedback_text
-
     run = await db.get(WorkflowRun, asset.workflow_run_id) if asset.workflow_run_id else None
     if run is not None and run.status == "waiting_approval":
         resumed = await svc.resume_run(
             run_id=run.id,
             client_id=client_id,
-            decision={"action": "regenerate", "feedback": instruction, "feedback_id": str(fb.id)},
+            decision={"action": "regenerate", "feedback": feedback_text, "feedback_id": str(fb.id)},
         )
         if resumed.status not in {"completed", "waiting_approval"}:
             raise HTTPException(status_code=409, detail=resumed.error or "The draft could not be revised")
@@ -340,19 +362,12 @@ async def regenerate_asset(
             channel=asset.channel,
             brief=f"Revise the existing draft titled '{asset.title}'.",
             context=ctx,
-            feedback_instruction=instruction,
+            feedback_instruction=feedback_text,
             previous_body=prev_ver.body,
         )
         if revision_matches(draft_obj, asset, prev_ver):
             raise HTTPException(status_code=422, detail=unchanged_message)
-        det = run_deterministic_checks(
-            body=draft_obj.body,
-            hooks=draft_obj.hook_variants,
-            channel=asset.channel,
-            brand_profile=ctx["brand_profile"],
-            kb_texts=[c["content"] for c in ctx["retrieved_knowledge"]],
-        )
-        llm_eval = await evaluator.evaluate(
+        det, llm_eval = await evaluator.evaluate(
             db=db,
             client_id=client_id,
             run_id=fb_run.id,
@@ -360,7 +375,8 @@ async def regenerate_asset(
             channel=asset.channel,
             brand_profile=ctx["brand_profile"],
             kb_chunks=ctx["retrieved_knowledge"],
-            feedback_instruction=instruction,
+            source_brief=(run.input_payload or {}).get("source_brief") if run else None,
+            feedback_instruction=feedback_text,
         )
         client = await db.get(Client, client_id)
         decision = decide_policy(
@@ -436,5 +452,5 @@ async def regenerate_asset(
         "current_version_id": str(asset.current_version_id),
         "version": current.version if current else None,
         "feedback_id": str(fb.id),
-        "brand_rule_proposal_id": (fb_run.state_summary or {}).get("proposal_id"),
+        "brand_rule_proposal_id": None,
     }

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
-from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated, Literal
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class DraftOutput(BaseModel):
@@ -22,6 +22,17 @@ class QualityEvaluation(BaseModel):
     feedback_addressed: bool = True
     issues: list[str] = Field(default_factory=list)
     recommendation: Literal["approve", "revise", "human_review", "reject"]
+
+
+class StatementAudit(BaseModel):
+    statement_id: int
+    assessment: Literal["general", "supported", "unsupported"]
+    source_id: str | None
+    quote: str | None
+
+
+class GroundedQualityEvaluation(QualityEvaluation):
+    statement_audits: list[StatementAudit]
 
 
 class AssetVersionRead(BaseModel):
@@ -93,5 +104,5 @@ class RejectRequest(BaseModel):
 
 
 class RegenerateRequest(BaseModel):
-    feedback: str = Field(min_length=3)
+    feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3)]
     source: Literal["operator", "digest", "email", "portal"] = "operator"

@@ -17,8 +17,8 @@ function QueueContent() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState('');
   const [regenId, setRegenId] = useState<string | null>(null);
-  const [feedbackText, setFeedbackText] = useState('Too promotional. Make it more educational and avoid emojis.');
-  const [revisionNotice, setRevisionNotice] = useState<{ text: string; error?: boolean; clientId?: string } | null>(null);
+  const [feedbackText, setFeedbackText] = useState('');
+  const [revisionNotice, setRevisionNotice] = useState<{ text: string; error?: boolean } | null>(null);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -79,17 +79,17 @@ function QueueContent() {
   }
 
   async function handleRegenerate(item: QueueItem) {
-    if (!feedbackText.trim()) return;
+    const feedback = feedbackText.trim();
+    if (feedback.length < 3) return;
     setBusyId(item.asset.id);
     setRevisionNotice({ text: 'Revising draft…' });
     try {
-      const revision = await apiFetch<{ version: number | null; status: string; brand_rule_proposal_id: string | null }>(`assets/${item.asset.id}/regenerate`, {
+      const revision = await apiFetch<{ version: number | null; status: string }>(`assets/${item.asset.id}/regenerate`, {
         method: 'POST',
-        body: JSON.stringify({ feedback: feedbackText }),
+        body: JSON.stringify({ feedback }),
       });
       setRevisionNotice({
         text: `${revision.version ? `Draft v${revision.version}` : 'Revised draft'} ${revision.status === 'in_review' ? 'is ready for review.' : 'was saved.'}`,
-        clientId: revision.brand_rule_proposal_id ? item.asset.client_id : undefined,
       });
       setRegenId(null);
       await loadQueue();
@@ -136,7 +136,6 @@ function QueueContent() {
       {revisionNotice && <p role={revisionNotice.error ? 'alert' : 'status'}
         className={`mb-4 rounded-lg border p-3 text-sm ${revisionNotice.error ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
         {revisionNotice.text}
-        {revisionNotice.clientId && <> <a href={`/clients/${revisionNotice.clientId}`} className="underline">Review the proposed brand rule</a></>}
       </p>}
 
       {loading && <div className="text-sm text-slate-500">Loading review queue...</div>}
@@ -257,17 +256,18 @@ function QueueContent() {
 
               {regenId === item.asset.id && (
                 <div className="mt-3 p-3 rounded-lg bg-sky-50 border border-sky-200 space-y-2">
-                  <div className="text-xs font-semibold text-sky-900">
-                    Regenerate with Feedback (auto-parses asset vs campaign vs brand-rule proposals)
-                  </div>
+                  <label htmlFor={`feedback-${item.asset.id}`} className="text-xs font-semibold text-sky-900">
+                    What should change in this draft?
+                  </label>
                   <input
+                    id={`feedback-${item.asset.id}`}
                     value={feedbackText}
                     onChange={(e) => setFeedbackText(e.target.value)}
                     className="w-full border border-sky-300 rounded-lg px-3 py-1.5 text-sm bg-white"
                   />
                   <div className="flex gap-2">
                     <button
-                      disabled={busyId === item.asset.id}
+                      disabled={busyId === item.asset.id || feedbackText.trim().length < 3}
                       onClick={() => handleRegenerate(item)}
                       className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-medium disabled:opacity-50"
                     >
@@ -298,7 +298,10 @@ function QueueContent() {
                   <Edit3 className="w-3.5 h-3.5" /> Edit &amp; Approve
                 </button>
                 <button
-                  onClick={() => setRegenId(regenId === item.asset.id ? null : item.asset.id)}
+                  onClick={() => {
+                    setFeedbackText('');
+                    setRegenId(regenId === item.asset.id ? null : item.asset.id);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sky-800 text-xs font-medium hover:bg-sky-100"
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> Regenerate w/ Feedback

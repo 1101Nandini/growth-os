@@ -175,11 +175,11 @@ In the isolated Render test, both Gemini SDK calls received simulated `503` erro
 ### 3-Layer Quality Gate (`services/quality_gate.py` & `services/policy.py`)
 1. **Layer 1 (Deterministic Python — zero LLM, provider-independent):**
    - Banned words & banned claim phrases (`critical`)
-   - Smart unsupported metric/financial claims: flags ungrounded percentages/currencies/multipliers (`340%`, `$2.4M`, `3x`, `500 clients`) absent from `BrandProfile.proof_points` or retrieved KB chunks (`critical`), while permitting benign listicles/years/durations (`3 lessons`, `2026`, `5 minutes`)
+   - Matches complete metric values and units against brand proof points, source notes and retrieved knowledge. `2019`, `120%`, and `20 clients` cannot support `20%`. The rule still permits bare years and list numbers.
    - PII leakage (phone numbers, SSNs, raw emails in public posts) (`critical`)
    - Prompt-injection delimiter leakage (`critical`)
    - Channel length bounds and unapproved external URLs (`major`)
-2. **Layer 2 (LLM Judge):** Evaluates `score`, `factuality`, `voice_match`, `audience_relevance`, `channel_fit`, `risk_level`, `feedback_addressed`.
+2. **Layer 2 (LLM Judge):** In the same call as the quality scoring, the judge classifies every numbered statement in the body, hooks, title and CTA. Concrete events, outcomes and other factual claims require a source ID and a verbatim supporting quote. Python checks coverage and verifies that quotes occur in the cited source. An unsupported claim, invalid citation, incomplete audit or deterministic metric failure sets factuality to `0` and risk to `critical`. The judge assesses whether a quote supports the statement. Generated drafts and approved copy can guide style. Source evidence comes from the operator brief, supplied proof points, and retrieved knowledge or founder notes.
 3. **Layer 3 (Autonomy Policy Engine):** Routes per client policy (`autopilot`, `review_by_exception`, `full_review`).
    - **Safety Invariant:** A `critical` failure in Layer 1 or Layer 2 can **never** be overridden by a high score (e.g., 95/100) even on `autopilot`. It forces automatic regeneration (up to 2 tries) and then escalates to `human_review`. Approving a critically flagged item in `/queue` requires an explicit audited `override_reason`.
 
@@ -214,6 +214,7 @@ External social/email APIs cannot participate in a PostgreSQL ACID transaction. 
 | **Campaign** | *"Focus on hiring this month"* | Strategist replans only that campaign's upcoming calendar slots; global brand identity stays untouched. |
 | **Brand (Standing)** | *"Never use emojis"* | Creates a pending `BrandRuleProposal`. Only after operator confirmation does it mint `BrandProfile` vN+1 (full audit history, never silent mutation). |
 
+- **Scope comes from the submission.** The Approvals feedback field opens empty and saves feedback for the current draft. Portal and digest regeneration use the same asset scope. A standing rule goes through general brand feedback and requires operator confirmation. Campaign feedback targets a campaign explicitly.
 - **Voice-Drift Metric:** Every operator Edit & Approve computes normalized `SequenceMatcher` `edit_distance` (stored on `Review`) and embeds the edited copy into `knowledge_chunks(kind="operator_edit")` for future RAG few-shot retrieval. Falling weekly edit distance measures learning.
 - **Campaign Scorecards (`services/scorecard.py`):** Computed strictly in SQL/Python (never LLM math) by pro-rating outcome KPI targets against elapsed campaign time (`too_early | exceeding | on_track | underperforming`), separating outcome KPIs (`qualified_leads`, `meetings_booked`) from vanity metrics (`impressions`, `clicks`).
 
@@ -223,6 +224,7 @@ External social/email APIs cannot participate in a PostgreSQL ACID transaction. 
 
 - **Scaling Path:** Horizontal stateless API + Arq workers, per-tenant fair queues, Postgres RLS, Gemini context caching / batch API for non-urgent weekly insights. At 4 posts/client/week across 100 clients (400 posts/week), `review_by_exception` at ~80% auto-approval reduces human review load to ~80 exceptions/week (~2 operators).
 - **Automated Verification:**
-  - `pytest -v` (15 integration/unit tests running offline against real Postgres + `AsyncPostgresSaver`): covers cross-tenant isolation, client portal Bearer token isolation, 3-layer gate critical override, LangGraph interrupt/resume without regenerating drafts, stale-heartbeat crash recovery, 3-level feedback + `BrandRuleProposal` versioning, outbox timeout reconciliation, lead scoring + reply classification, budget exhaustion pause, and scorecard verdicts.
+  - `pytest -v` runs the suite against local Postgres and `AsyncPostgresSaver`. Coverage includes tenant isolation, workflow recovery, the publishing gate, feedback scope and `BrandRuleProposal` versioning, outbox reconciliation, budget exhaustion, and scorecards.
+  - `python -m pytest --noconftest -v tests/test_quality_gate.py tests/test_feedback_scope.py` runs the guardrail regressions from `backend/` without Postgres or provider keys. The cases cover the `20%` versus `2019` bypass, invented events, missing and fabricated citations, overconfident scores, and draft feedback phrased as a standing rule.
   - `python -m app.evals run`: golden YAML evaluation suites (`quality_gate`, `feedback_parser`, `reply_classifier`) outputting `app/evals/results/latest.json`.
   - `python scripts/demo_e2e.py --provider gemini --all-api`: end-to-end verification with live Gemini and simulated delivery, plus coverage of the versioned API operations.

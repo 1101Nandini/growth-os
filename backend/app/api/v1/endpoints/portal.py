@@ -197,7 +197,7 @@ async def portal_asset_feedback(
             _run_feedback_regeneration,
             client_id=tenant.client_id,
             asset_id=asset.id,
-            feedback_text=payload.note or "Please regenerate with improved clarity and brand fit.",
+            feedback_text=(payload.note or "").strip() or "Please regenerate with improved clarity and brand fit.",
             source="portal",
         )
         return JSONResponse(

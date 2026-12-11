@@ -10,6 +10,7 @@ class GrowthWorkflowState(TypedDict, total=False):
     channel: str
     asset_type: str
     brief: str
+    source_brief: str | None
     slot_key: str
 
     brand_profile: dict[str, Any]

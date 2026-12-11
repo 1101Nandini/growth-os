@@ -38,6 +38,7 @@ async def start_workflow(
         "asset_type": payload.asset_type,
         "brief": payload.brief,
         **(payload.extra or {}),
+        "source_brief": payload.brief,
     }
     svc = WorkflowService()
     run = await svc.start_run(

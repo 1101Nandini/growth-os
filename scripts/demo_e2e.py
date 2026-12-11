@@ -212,10 +212,14 @@ def verify_mock_claim_scenario(request, path: str) -> None:
     revision = request("POST", f"assets/{asset_id}/regenerate", {
         "feedback": "Too promotional. Make it more educational and avoid emojis.",
     })
-    assert revision["regen_count"] > 0 and revision["brand_rule_proposal_id"], revision
+    assert revision["regen_count"] > 0 and revision["brand_rule_proposal_id"] is None, revision
     before = request("GET", f"{path}/brand-profile")
     current_version = next(profile["version"] for profile in before if profile["is_active"])
-    proposal_id = revision["brand_rule_proposal_id"]
+    brand_feedback = request("POST", f"{path}/feedback", {
+        "raw_text": "Never use emojis in client posts.",
+    })
+    proposal_id = brand_feedback["state_summary"]["proposal_id"]
+    assert proposal_id, brand_feedback
     brand = request("POST", f"{path}/brand-proposals/{proposal_id}/confirm")
     assert brand["version"] == current_version + 1 and brand["is_active"], brand
     assert request("POST", f"assets/{asset_id}/approve", {})["status"] in {"scheduled", "published"}

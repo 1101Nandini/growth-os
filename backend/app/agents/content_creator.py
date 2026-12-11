@@ -27,7 +27,7 @@ class ContentCreatorAgent:
         gate_issues: list[str] | None = None,
         previous_body: str | None = None,
     ) -> tuple[DraftOutput, str]:
-        sys_prompt, pv = load_prompt("content_creator", "v1")
+        sys_prompt, pv = load_prompt("content_creator", "v2")
         voice_mode = (
             "FOUNDER PERSONAL BRAND VOICE (first-person 'I', candid operator perspective)"
             if service == "personal_brand"

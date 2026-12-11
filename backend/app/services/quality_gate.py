@@ -1,5 +1,7 @@
 import re
+from decimal import Decimal
 from typing import Literal
+from unicodedata import normalize
 from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
@@ -23,12 +25,26 @@ _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _URL_RE = re.compile(r"https?://[^\s)\]>\"']+")
 
-# Financial / performance claim tokens (e.g. 340%, $2.4M, 3x, 500 clients, 10x ARR)
+_MAGNITUDE = r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+_NUMBER = rf"[+\-−]?{_MAGNITUDE}"
+_NUMBER_RE = re.compile(_NUMBER)
 _CLAIM_METRIC_RE = re.compile(
-    r"(?:\$\s?\d+(?:[.,]\d+)?(?:\s?[kKmMbB])?|\b\d+(?:[.,]\d+)?\s?%|\b\d+(?:[.,]\d+)?x\b|"
-    r"\b\d{2,}[+]?\s+(?:clients|customers|patients|clinics|companies|leads|meetings|arr|mrr|roi)\b)",
+    rf"(?<![\w+\-−])(?<!\d[.,])(?:[$€£]\s*{_NUMBER}(?:\s*[kmb]\b)?|{_NUMBER}(?:\s*%|\s*percent\b|\s*[x×](?!\w)|"
+    r"\+?\s+(?:clients?|customers?|patients?|clinics?|companies|leads?|meetings?|payout corridors?|arr|mrr|roi)\b))",
     re.IGNORECASE,
 )
+
+
+def _metric_key(token: str) -> str:
+    token = re.sub(r"\bpercent\b", "%", token.casefold()).replace("×", "x").replace("−", "-")
+    number = _NUMBER_RE.search(token)
+    assert number is not None
+    prefix = token[:number.start()].strip()
+    value = format(Decimal(number.group().replace(",", "")), "f")
+    if "." in value:
+        value = value.rstrip("0").rstrip(".")
+    unit = " ".join(token[number.end():].split())
+    return f"{prefix}|{value}|{unit}"
 
 _CHANNEL_LIMITS: dict[str, tuple[int, int]] = {
     "linkedin": (60, 3000),
@@ -46,10 +62,11 @@ def run_deterministic_checks(
     brand_profile: dict,
     kb_texts: list[str] | None = None,
     allowed_domains: list[str] | None = None,
+    extra_texts: list[str] | None = None,
 ) -> DeterministicCheckResult:
     """Layer 1 pure-Python deterministic quality and safety checks (provider-independent)."""
     issues: list[CheckIssue] = []
-    combined = "\n".join([body, *(hooks or [])])
+    combined = "\n".join([body, *(hooks or []), *(extra_texts or [])])
     lower = combined.lower()
 
     # 1. Prompt-injection delimiter leakage
@@ -86,19 +103,16 @@ def run_deterministic_checks(
             )
 
     # 3. Unsupported performance/financial numeric claims (smart filter avoids false positives on years/listicles)
-    grounding_corpus = " ".join(
-        [str(p) for p in (brand_profile.get("proof_points") or [])]
-        + [str(t) for t in (kb_texts or [])]
-    ).lower()
+    evidence_texts = [*(brand_profile.get("proof_points") or []), *(kb_texts or [])]
+    supported_metrics = {
+        _metric_key(match.group())
+        for source in evidence_texts
+        for match in _CLAIM_METRIC_RE.finditer(normalize("NFKC", source))
+    }
 
-    for match in _CLAIM_METRIC_RE.finditer(combined):
+    for match in _CLAIM_METRIC_RE.finditer(normalize("NFKC", combined)):
         token = match.group(0).strip()
-        num_match = re.search(r"\d+(?:[.,]\d+)?", token)
-        if not num_match:
-            continue
-        num_str = num_match.group(0)
-        # Check if exact claim token OR numeric proof point exists in verified brand proof points / KB
-        if token.lower() not in grounding_corpus and num_str not in grounding_corpus:
+        if _metric_key(token) not in supported_metrics:
             issues.append(
                 CheckIssue(
                     code="unsupported_numeric_claim",

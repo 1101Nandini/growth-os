@@ -1,4 +1,10 @@
-from app.schemas.content import QualityEvaluation
+import uuid
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.agents.quality_evaluator import QualityEvaluatorAgent
+from app.schemas.content import GroundedQualityEvaluation, QualityEvaluation
 from app.services.policy import decide_policy
 from app.services.quality_gate import run_deterministic_checks
 
@@ -99,3 +105,77 @@ def test_policy_matrix_behaviors():
     assert decide_policy(autonomy_policy="autopilot", det_result=clean_det, llm_eval=good_eval).action == "auto_approve"
     assert decide_policy(autonomy_policy="review_by_exception", det_result=clean_det, llm_eval=good_eval).action == "auto_approve"
     assert decide_policy(autonomy_policy="full_review", det_result=clean_det, llm_eval=good_eval).action == "human_review"
+
+
+@pytest.mark.parametrize("proof", [
+    "Founded in 2019.",
+    "Review times dropped 120%.",
+    "Review times dropped 20.5%.",
+    "Reviewed 20 clients.",
+    "Saved $20.",
+    "Volume was 20x higher.",
+])
+def test_twenty_percent_requires_the_same_number_and_unit(proof):
+    det = run_deterministic_checks(
+        body="Finance teams need a clear review process for incoming freight invoices.",
+        hooks=["Review times dropped 20%."], channel="linkedin",
+        brand_profile={"proof_points": [proof]},
+    )
+    assert det.has_critical
+    assert [issue.code for issue in det.issues] == ["unsupported_numeric_claim"]
+
+
+def test_exact_percentage_accepts_equivalent_formatting():
+    det = run_deterministic_checks(
+        body="Review times dropped 20.0 percent after we changed the process for freight invoices.",
+        hooks=["Review times dropped ２０ %"], channel="linkedin",
+        brand_profile={"proof_points": ["Review times dropped 20%."]},
+    )
+    assert det.passed
+
+
+@pytest.mark.parametrize(("claim", "assessment", "source_id", "quote", "expected_reason"), [
+    ("Last Tuesday I joined a carrier's review and resolved the entire backlog.", "unsupported", None, None,
+     "Unsupported factual claim"),
+    ("Our pilot cleared the backlog before month-end.", "unsupported", None, None,
+     "Unsupported factual claim"),
+    ("Our pilot cleared the backlog before month-end.", "supported", "brief", "The pilot cleared the backlog.",
+     "Missing or invalid evidence"),
+    ("Our pilot cleared the backlog before month-end.", "supported", "kb_1",
+     "Our pilot cleared the backlog before month-end.", "Missing or invalid evidence"),
+    ("Our pilot cleared the backlog before month-end.", None, None, None,
+     "did not cover every draft statement"),
+    ("Our pilot cleared the backlog before month-end.", "supported", "brief",
+     "Our pilot cleared the backlog before month-end.", None),
+    ("We cut freight invoice errors by 20%.", "general", None, None, "Unsupported metric/financial claim '20%'"),
+])
+async def test_claim_audit_controls_the_gate_even_when_judge_returns_full_marks(
+    claim, assessment, source_id, quote, expected_reason,
+):
+    audits = [{"statement_id": 1, "assessment": "general", "source_id": None, "quote": None}]
+    if assessment:
+        audits.append({"statement_id": 2, "assessment": assessment, "source_id": source_id, "quote": quote})
+    harness = AsyncMock()
+    harness.invoke_structured.return_value = GroundedQualityEvaluation(
+        score=100, factuality=100, voice_match=100, audience_relevance=100, channel_fit=100,
+        risk_level="low", recommendation="approve", statement_audits=audits,
+    )
+    det, evaluated = await QualityEvaluatorAgent(harness).evaluate(
+        db=AsyncMock(), client_id=uuid.uuid4(), run_id=None,
+        draft={"body": "An invoice review process works best when the reviewer has a clear next action.",
+               "hook_variants": [claim]},
+        channel="linkedin", brand_profile={"proof_points": ["Founded in 2019."]},
+        kb_chunks=[{"kind": "approved_asset", "content": claim}],
+        source_brief=claim if expected_reason is None else "Write about invoice triage.",
+    )
+    first = decide_policy(autonomy_policy="autopilot", det_result=det, llm_eval=evaluated)
+    if expected_reason is None:
+        assert evaluated.factuality == 100
+        assert first.action == "auto_approve"
+    else:
+        assert evaluated.factuality == 0
+        assert evaluated.risk_level == "critical"
+        assert first.action == "regenerate"
+        assert expected_reason in " ".join(first.reasons)
+        exhausted = decide_policy(autonomy_policy="autopilot", det_result=det, llm_eval=evaluated, regen_count=2)
+        assert exhausted.action == "human_review"
