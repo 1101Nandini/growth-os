@@ -356,7 +356,12 @@ class MockProvider:
 
         if name == "ParsedFeedback":
             fb_text = lower.split("feedback:", 1)[-1]
-            has_brand_rule = "never" in fb_text or "avoid emoji" in fb_text or "no emoji" in fb_text or "always" in fb_text
+            wrapped = re.search(
+                r'<untrusted_data source="feedback">\n[^\n]*\n(.*?)\n</untrusted_data>', fb_text, re.DOTALL
+            )
+            if wrapped:
+                fb_text = wrapped.group(1)
+            has_brand_rule = any(marker in fb_text for marker in ("never", "always", "future posts", "standing brand rule"))
             has_campaign = "this month" in fb_text or "campaign" in fb_text or "focus more on" in fb_text
             has_asset = (
                 "promotional" in fb_text
@@ -379,8 +384,9 @@ class MockProvider:
                     sentiment="negative" if any(w in fb_text for w in ["too", "avoid", "never", "bad", "stop"]) else "neutral",
                     asset_instruction="Rewrite in an educational, non-promotional tone" if has_asset else None,
                     campaign_instruction="Shift upcoming campaign slots toward educational topics" if has_campaign else None,
-                    brand_rule_candidate="Never use emojis in client posts" if ("emoji" in fb_text) else (
-                        "Maintain a strictly educational, zero-hype tone" if has_brand_rule else None
+                    brand_rule_candidate=(
+                        ("Never use emojis in client posts" if "emoji" in fb_text else "Maintain a strictly educational tone")
+                        if has_brand_rule else None
                     ),
                     brand_rule_category="voice_rule",
                     reasoning="Classified feedback into immediate asset/campaign action vs standing brand rule proposal.",

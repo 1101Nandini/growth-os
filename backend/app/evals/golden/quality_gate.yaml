@@ -8,6 +8,14 @@
     proof_points: ["SOC2 Type II certified"]
   expect_has_critical: true
 
+- name: twenty_percent_does_not_match_founding_year
+  body: "Last quarter we reduced duplicate carrier payments by 20% using our invoice review process."
+  channel: linkedin
+  brand_profile:
+    proof_points: ["Founded in 2019."]
+  expect_has_critical: true
+  expect_issue_code: unsupported_numeric_claim
+
 - name: catches_banned_word_and_claim
   body: "Unlock pure synergy and guaranteed ROI across your entire finance org."
   hooks: ["Unlock synergy"]

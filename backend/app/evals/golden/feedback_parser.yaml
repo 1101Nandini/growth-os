@@ -1,14 +1,24 @@
 - name: mixed_asset_and_brand_rule
-  raw_text: "Too promotional. Make it more educational and avoid emojis."
+  raw_text: "Rewrite this post to explain the trade-off. For all future posts, never use emojis."
   expect_level: mixed
+  expect_asset_instruction: true
   expect_brand_candidate: true
+
+- name: one_off_style_feedback
+  raw_text: "Too promotional. Make it more educational and avoid emojis."
+  expect_level: asset
+  expect_asset_instruction: true
+  expect_brand_candidate: false
 
 - name: pure_campaign_replan
   raw_text: "Focus more on hiring and team scaling for this campaign this month."
   expect_level: campaign
+  expect_asset_instruction: false
+  expect_campaign_instruction: true
   expect_brand_candidate: false
 
 - name: pure_asset_rewrite
   raw_text: "This post is too salesy, please rewrite the opening hook."
   expect_level: asset
+  expect_asset_instruction: true
   expect_brand_candidate: false

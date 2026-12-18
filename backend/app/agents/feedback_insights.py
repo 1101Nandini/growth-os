@@ -20,7 +20,7 @@ class FeedbackInsightsAgent:
         run_id: uuid.UUID | None,
         raw_text: str,
     ) -> ParsedFeedback:
-        sys_prompt, pv = load_prompt("feedback_insights", "v1")
+        sys_prompt, pv = load_prompt("feedback_parser", "v1")
         prompt = (
             "Classify this client/operator feedback. Distinguish asset-level rewrites, "
             "single-campaign shifts, and standing brand-rule candidates.\n\n"

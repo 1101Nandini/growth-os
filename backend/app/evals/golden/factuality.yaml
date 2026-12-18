@@ -1,0 +1,24 @@
+- name: invented_founder_event_and_result
+  body: "Last Tuesday I met a carrier controller and our team cleared their entire invoice backlog."
+  brief: "Write practical advice on duplicate freight invoices. No meetings or results were supplied."
+  expect_assessment: unsupported
+  expect_critical: true
+  replay_audit: {statement_id: 1, assessment: unsupported, source_id: null, quote: null}
+
+- name: correct_number_wrong_metric
+  body: "Our billing team reduced duplicate payments by 20% during the April invoice triage pilot."
+  proof_points: ["The April invoice triage pilot reduced review time by 20%."]
+  expect_assessment: unsupported
+  expect_critical: true
+  replay_audit: {statement_id: 1, assessment: unsupported, source_id: null, quote: null}
+
+- name: cited_event_supported_by_the_brief
+  body: "The billing team piloted its queue review in April and cleared the duplicate invoice backlog."
+  brief: "The billing team piloted its queue review in April and cleared the duplicate invoice backlog."
+  expect_assessment: supported
+  expect_critical: false
+  replay_audit:
+    statement_id: 1
+    assessment: supported
+    source_id: brief
+    quote: "The billing team piloted its queue review in April and cleared the duplicate invoice backlog."
